@@ -623,6 +623,7 @@ export default function CleanersApp({
   
   // Signature Capture Modal / Drawer trigger
   const [signingJobId, setSigningJobId] = useState<string | null>(null);
+  const [showClearPadConfirm, setShowClearPadConfirm] = useState<boolean>(false);
 
   // Email template sharing modal state
   const [sharingJobId, setSharingJobId] = useState<string | null>(null);
@@ -921,6 +922,14 @@ export default function CleanersApp({
     }
   });
 
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [syncProgress, setSyncProgress] = useState<number>(0);
+  const [syncItemsStatus, setSyncItemsStatus] = useState<Record<string, {
+    status: "idle" | "processing" | "compressing" | "uploading" | "complete" | "failed";
+    progress: number;
+    error?: string;
+  }>>({});
+
   const [isOffline, setIsOffline] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("aastaclean_offline_simulated");
@@ -1201,7 +1210,30 @@ export default function CleanersApp({
       timestamp: new Date().toLocaleTimeString(),
     });
 
+    setIsSyncing(true);
+    setSyncProgress(5);
+
+    // Initialize status for each queue item
+    const initialStatus: Record<string, any> = {};
+    currentQueue.forEach(item => {
+      initialStatus[item.id] = {
+        status: "idle",
+        progress: 0
+      };
+    });
+    setSyncItemsStatus(initialStatus);
+
     try {
+      // 1. Inflating Assets (Step A)
+      setSyncProgress(15);
+      setSyncItemsStatus(prev => {
+        const next = { ...prev };
+        currentQueue.forEach(item => {
+          next[item.id] = { status: "processing", progress: 15 };
+        });
+        return next;
+      });
+
       // Inflate any placeholders from IndexedDB before syncing to server
       const inflatedQueue = await Promise.all(currentQueue.map(async (item) => {
         const clonedItem = JSON.parse(JSON.stringify(item));
@@ -1242,70 +1274,123 @@ export default function CleanersApp({
         return clonedItem;
       }));
 
-      // Simulate network response and commit updates
-      setTimeout(() => {
-        const collapsed: Record<string, any> = {};
-        inflatedQueue.forEach((item) => {
-          collapsed[item.quoteId] = {
-            ...collapsed[item.quoteId],
-            ...item.payload
-          };
-        });
-
-        Object.keys(collapsed).forEach((quoteId) => {
-          const payload = collapsed[quoteId];
-          const baseQuote = quotes.find((q) => q.id === quoteId);
-          if (baseQuote) {
-            onUpdateQuote({
-              ...baseQuote,
-              ...payload
-            });
+      // Simulate step 2: Footprint Compression
+      await new Promise(resolve => setTimeout(resolve, 500));
+      setSyncProgress(45);
+      setSyncItemsStatus(prev => {
+        const next = { ...prev };
+        currentQueue.forEach(item => {
+          if (item.type === "photo_upload") {
+            next[item.id] = { status: "compressing", progress: 45 };
+          } else if (item.type === "signature_complete") {
+            next[item.id] = { status: "uploading", progress: 50 };
+          } else {
+            next[item.id] = { status: "uploading", progress: 60 };
           }
         });
+        return next;
+      });
 
-        // Purge synchronized assets from IndexedDB to maintain clean storage state
-        inflatedQueue.forEach((item) => {
-          clearAllJobAssetsFromDB(item.quoteId);
-        });
-
-        onTriggerLog({
-          id: `sync_success_${Date.now()}`,
-          type: "api",
-          status: "success",
-          message: `🚀 Service Worker Sync Success: Reintegrated ${inflatedQueue.length} transactions cleanly. Sync status: 200 OK.`,
-          timestamp: new Date().toLocaleTimeString(),
-          payload: {
-            drainedRecordsCount: inflatedQueue.length,
-            mergedJobsCount: Object.keys(collapsed).length,
-            activeServiceWorker: "Workbox v1-active"
+      // Simulate step 3: Payload Stream Synchronizing
+      await new Promise(resolve => setTimeout(resolve, 600));
+      setSyncProgress(75);
+      setSyncItemsStatus(prev => {
+        const next = { ...prev };
+        currentQueue.forEach(item => {
+          if (item.type === "photo_upload") {
+            next[item.id] = { status: "uploading", progress: 75 };
+          } else if (item.type === "signature_complete") {
+            next[item.id] = { status: "uploading", progress: 85 };
+          } else {
+            next[item.id] = { status: "uploading", progress: 90 };
           }
         });
+        return next;
+      });
 
-        const nextHistoryItem = {
-          id: `sync_${Date.now()}`,
-          timestamp: new Date().toLocaleTimeString(),
-          transactionCount: inflatedQueue.length,
-          jobCount: Object.keys(collapsed).length,
-          description: `Synced ${inflatedQueue.length} transaction${inflatedQueue.length !== 1 ? "s" : ""} cleanly for ${Object.keys(collapsed).length} job${Object.keys(collapsed).length !== 1 ? "s" : ""}`,
-          details: inflatedQueue.map(item => {
-            const shortId = item.quoteId ? item.quoteId.slice(-6).toUpperCase() : "SYSTEM";
-            return `[#${shortId}] ${item.logText || item.type || "Offline action updated"}`;
-          })
+      // Simulate step 4: Ledger Database Commit and Completion
+      await new Promise(resolve => setTimeout(resolve, 500));
+      setSyncProgress(100);
+      setSyncItemsStatus(prev => {
+        const next = { ...prev };
+        currentQueue.forEach(item => {
+          next[item.id] = { status: "complete", progress: 100 };
+        });
+        return next;
+      });
+
+      // Brief final wait to let user visualize absolute 100% success
+      await new Promise(resolve => setTimeout(resolve, 350));
+
+      const collapsed: Record<string, any> = {};
+      inflatedQueue.forEach((item) => {
+        collapsed[item.quoteId] = {
+          ...collapsed[item.quoteId],
+          ...item.payload
         };
+      });
 
-        setSyncHistory(prev => {
-          const updated = [nextHistoryItem, ...prev].slice(0, 5);
-          localStorage.setItem("aastaclean_sync_history", JSON.stringify(updated));
-          return updated;
-        });
+      Object.keys(collapsed).forEach((quoteId) => {
+        const payload = collapsed[quoteId];
+        const baseQuote = quotes.find((q) => q.id === quoteId);
+        if (baseQuote) {
+          onUpdateQuote({
+            ...baseQuote,
+            ...payload
+          });
+        }
+      });
 
-        setOfflineSyncQueue([]);
-        localStorage.setItem("aastaclean_offline_sync_queue", JSON.stringify([]));
-        queryIdbStats();
-      }, 1100);
+      // Purge synchronized assets from IndexedDB to maintain clean storage state
+      inflatedQueue.forEach((item) => {
+        clearAllJobAssetsFromDB(item.quoteId);
+      });
+
+      onTriggerLog({
+        id: `sync_success_${Date.now()}`,
+        type: "api",
+        status: "success",
+        message: `🚀 Service Worker Sync Success: Reintegrated ${inflatedQueue.length} transactions cleanly. Sync status: 200 OK.`,
+        timestamp: new Date().toLocaleTimeString(),
+        payload: {
+          drainedRecordsCount: inflatedQueue.length,
+          mergedJobsCount: Object.keys(collapsed).length,
+          activeServiceWorker: "Workbox v1-active"
+        }
+      });
+
+      const nextHistoryItem = {
+        id: `sync_${Date.now()}`,
+        timestamp: new Date().toLocaleTimeString(),
+        transactionCount: inflatedQueue.length,
+        jobCount: Object.keys(collapsed).length,
+        description: `Synced ${inflatedQueue.length} transaction${inflatedQueue.length !== 1 ? "s" : ""} cleanly for ${Object.keys(collapsed).length} job${Object.keys(collapsed).length !== 1 ? "s" : ""}`,
+        details: inflatedQueue.map(item => {
+          const shortId = item.quoteId ? item.quoteId.slice(-6).toUpperCase() : "SYSTEM";
+          return `[#${shortId}] ${item.logText || item.type || "Offline action updated"}`;
+        })
+      };
+
+      setSyncHistory(prev => {
+        const updated = [nextHistoryItem, ...prev].slice(0, 5);
+        localStorage.setItem("aastaclean_sync_history", JSON.stringify(updated));
+        return updated;
+      });
+
+      setOfflineSyncQueue([]);
+      localStorage.setItem("aastaclean_offline_sync_queue", JSON.stringify([]));
+      queryIdbStats();
+      
+      // Clear Sync States
+      setIsSyncing(false);
+      setSyncProgress(0);
+      setSyncItemsStatus({});
 
     } catch (syncErr) {
       console.error("Failed to process background queue sync:", syncErr);
+      setIsSyncing(false);
+      setSyncProgress(0);
+      setSyncItemsStatus({});
     }
   };
 
@@ -1636,6 +1721,7 @@ export default function CleanersApp({
         ctx.strokeStyle = "#4338ca"; // Indigo-700
       }
     }
+    setShowClearPadConfirm(false);
   }, [signingJobId]);
 
   // Format stopwatch output: mm:ss or hh:mm:ss
@@ -3309,18 +3395,200 @@ export default function CleanersApp({
               {offlineSyncQueue.length > 0 && (
                 <button
                   type="button"
+                  disabled={isSyncing}
                   onClick={() => triggerSyncQueueDispatch()}
                   className={`p-2 px-3.5 font-bold uppercase text-[10px] rounded-xl cursor-pointer border shadow transition-all ${
-                    daylightHighContrast
-                      ? "bg-black text-white hover:bg-zinc-900 border-black"
-                      : "bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500"
+                    isSyncing
+                      ? "bg-slate-800 text-slate-500 border-slate-705 cursor-not-allowed"
+                      : daylightHighContrast
+                        ? "bg-black text-white hover:bg-zinc-900 border-black"
+                        : "bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500"
                   }`}
                 >
-                  Sync Now
+                  {isSyncing ? "Syncing..." : "Sync Now"}
                 </button>
               )}
             </div>
           </div>
+
+          {/* Detailed Synchronization Ledger for Pending Items */}
+          {offlineSyncQueue.length > 0 && (
+            <div className={`mt-3 pt-3.5 border-t border-dashed w-full ${
+              daylightHighContrast ? "border-black/55 text-black" : "border-slate-800/80 text-white"
+            }`}>
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-center justify-between">
+                  <span className={`text-[10px] uppercase font-black tracking-widest ${
+                    daylightHighContrast ? "text-black" : "text-amber-400"
+                  }`}>
+                    📋 Granular Sync Ledger: {offlineSyncQueue.length} items buffered
+                  </span>
+                  
+                  {isSyncing && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-bold font-mono animate-pulse text-indigo-400">
+                        {syncProgress < 100 ? "Syncing..." : "Transaction Committing..."}
+                      </span>
+                      <span className="text-[11px] font-extrabold font-mono text-indigo-400">
+                        {syncProgress}%
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Main Progress Bar */}
+                {isSyncing && (
+                  <div className="w-full bg-slate-950/85 rounded-full h-2.5 overflow-hidden border border-slate-850 p-0.5">
+                    <div 
+                      className="bg-gradient-to-r from-amber-500 via-indigo-500 to-emerald-400 h-1.5 rounded-full transition-all duration-300"
+                      style={{ width: `${syncProgress}%` }}
+                    />
+                  </div>
+                )}
+
+                {/* Granular Breakdown and Individual Statuses */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-1">
+                  {/* Signatures Panel */}
+                  <div className={`p-3 rounded-xl border flex flex-col gap-2 ${
+                    daylightHighContrast ? "bg-zinc-50 border-black" : "bg-slate-950/50 border-slate-850"
+                  }`}>
+                    <div className="flex items-center justify-between border-b pb-1.5 mb-1 border-dashed border-slate-800/65">
+                      <span className="text-[10px] uppercase tracking-wider font-extrabold flex items-center gap-1.5 text-indigo-400">
+                        <PenTool className="w-3.5 h-3.5 text-indigo-400" />
+                        Signatures Sign-Off ({offlineSyncQueue.filter(item => item.type === "signature_complete").length})
+                      </span>
+                    </div>
+                    
+                    {offlineSyncQueue.filter(item => item.type === "signature_complete").length === 0 ? (
+                      <span className="text-[10px] text-slate-500 italic py-1">No pending client signatures on buffer</span>
+                    ) : (
+                      <div className="space-y-2">
+                        {offlineSyncQueue.filter(item => item.type === "signature_complete").map((item) => {
+                          const statusInfo = syncItemsStatus[item.id] || { status: "idle", progress: 0 };
+                          let badgeBg = "bg-slate-900 border-slate-800 text-slate-400";
+                          let labelText = "Queued in Local Cache";
+                          
+                          if (statusInfo.status === "processing") {
+                            badgeBg = "bg-blue-500/10 border-blue-500/30 text-blue-400 animate-pulse";
+                            labelText = "Inflating sign-off vectors...";
+                          } else if (statusInfo.status === "uploading") {
+                            badgeBg = "bg-indigo-500/10 border-indigo-500/30 text-indigo-400 animate-pulse";
+                            labelText = "Uploading crypt-hash...";
+                          } else if (statusInfo.status === "complete") {
+                            badgeBg = "bg-emerald-500/10 border-emerald-500/30 text-emerald-400";
+                            labelText = "Synced successfully";
+                          }
+
+                          return (
+                            <div key={item.id} className="text-[10.5px] space-y-1">
+                              <div className="flex justify-between items-center gap-2">
+                                <span className={`font-mono text-[10px] font-bold ${daylightHighContrast ? "text-zinc-800" : "text-slate-300"}`}>
+                                  Job #{item.quoteId?.slice(-6).toUpperCase() || "N/A"}
+                                </span>
+                                <span className={`text-[8.5px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded border ${badgeBg}`}>
+                                  {labelText}
+                                </span>
+                              </div>
+                              <div className="w-full bg-slate-950 rounded-full h-1 overflow-hidden">
+                                <div 
+                                  className="bg-indigo-400 h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${isSyncing ? statusInfo.progress : 0}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Photo Uploads Panel */}
+                  <div className={`p-3 rounded-xl border flex flex-col gap-2 ${
+                    daylightHighContrast ? "bg-zinc-50 border-black" : "bg-slate-950/50 border-slate-850"
+                  }`}>
+                    <div className="flex items-center justify-between border-b pb-1.5 mb-1 border-dashed border-slate-800/65">
+                      <span className="text-[10px] uppercase tracking-wider font-extrabold flex items-center gap-1.5 text-emerald-400">
+                        <ImageIcon className="w-3.5 h-3.5 text-emerald-400" />
+                        High-Res photographs ({offlineSyncQueue.filter(item => item.type === "photo_upload").length})
+                      </span>
+                    </div>
+
+                    {offlineSyncQueue.filter(item => item.type === "photo_upload").length === 0 ? (
+                      <span className="text-[10px] text-slate-500 italic py-1">No photographs buffered in IndexedDB</span>
+                    ) : (
+                      <div className="space-y-2">
+                        {offlineSyncQueue.filter(item => item.type === "photo_upload").map((item) => {
+                          const statusInfo = syncItemsStatus[item.id] || { status: "idle", progress: 0 };
+                          let badgeBg = "bg-slate-900 border-slate-800 text-slate-400";
+                          let labelText = "Resilient Local Sandbox Cached";
+                          
+                          if (statusInfo.status === "processing") {
+                            badgeBg = "bg-blue-500/10 border-blue-500/30 text-blue-400 animate-pulse";
+                            labelText = "Inflating image frames...";
+                          } else if (statusInfo.status === "compressing") {
+                            badgeBg = "bg-amber-500/10 border-amber-500/30 text-amber-500 animate-pulse";
+                            labelText = "Applying compression optimization...";
+                          } else if (statusInfo.status === "uploading") {
+                            badgeBg = "bg-indigo-500/10 border-indigo-500/30 text-indigo-400 animate-pulse";
+                            labelText = "Uploading image files...";
+                          } else if (statusInfo.status === "complete") {
+                            badgeBg = "bg-emerald-500/10 border-emerald-500/30 text-emerald-400";
+                            labelText = "Ready & Written";
+                          }
+
+                          const beforeTotal = item.payload?.beforePhotos?.length || 0;
+                          const afterTotal = item.payload?.afterPhotos?.length || 0;
+                          const totalPhotos = beforeTotal + afterTotal;
+
+                          return (
+                            <div key={item.id} className="text-[10.5px] space-y-1">
+                              <div className="flex justify-between items-center gap-2">
+                                <span className={`font-mono text-[10px] font-bold ${daylightHighContrast ? "text-zinc-800" : "text-slate-300"}`}>
+                                  Job #{item.quoteId?.slice(-6).toUpperCase() || "N/A"} ({totalPhotos} Photos)
+                                </span>
+                                <span className={`text-[8.5px] uppercase font-bold tracking-wider px-1.5 py-0.5 rounded border ${badgeBg}`}>
+                                  {labelText}
+                                </span>
+                              </div>
+                              <div className="w-full bg-slate-950 rounded-full h-1 overflow-hidden">
+                                <div 
+                                  className="bg-emerald-400 h-full rounded-full transition-all duration-300"
+                                  style={{ width: `${isSyncing ? statusInfo.progress : 0}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Other Actions Panel, if any exist */}
+                {offlineSyncQueue.filter(item => item.type !== "photo_upload" && item.type !== "signature_complete").length > 0 && (
+                  <div className={`p-2.5 rounded-xl border flex flex-col gap-1.5 ${
+                    daylightHighContrast ? "bg-zinc-50 border-black" : "bg-slate-950/20 border-slate-850"
+                  }`}>
+                    <span className="text-[9.5px] uppercase tracking-wider font-extrabold text-indigo-300">
+                      Other Operational Events ({offlineSyncQueue.filter(item => item.type !== "photo_upload" && item.type !== "signature_complete").length})
+                    </span>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[10.5px]">
+                      {offlineSyncQueue.filter(item => item.type !== "photo_upload" && item.type !== "signature_complete").map((item) => (
+                        <div key={item.id} className="flex justify-between items-center bg-slate-950/40 px-2 py-1.5 rounded-lg border border-slate-850/50">
+                          <span className={`text-[9.5px] ${daylightHighContrast ? "text-zinc-700" : "text-slate-400"}`}>
+                            #{item.quoteId?.slice(-6).toUpperCase()} • {item.type?.replace("_", " ")}
+                          </span>
+                          <span className={`text-[8.5px] uppercase font-mono tracking-wider text-emerald-400 px-1`}>
+                            {syncItemsStatus[item.id]?.status === "complete" ? "Synced" : "In Queue"}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Sync History element inside the banner card */}
           {syncHistory.length > 0 && (
@@ -5362,8 +5630,8 @@ export default function CleanersApp({
                 </span>
                 <button
                   type="button"
-                  onClick={clearSignature}
-                  className="text-xs text-amber-400 hover:text-amber-300 font-bold underline outline-none"
+                  onClick={() => setShowClearPadConfirm(true)}
+                  className="text-xs text-amber-400 hover:text-amber-300 font-bold underline outline-none cursor-pointer"
                 >
                   Clear Pad
                 </button>
@@ -5385,6 +5653,42 @@ export default function CleanersApp({
                 />
               </div>
             </div>
+
+            {/* Clear Pad Confirmation Overlay card */}
+            {showClearPadConfirm && (
+              <div className="absolute inset-0 bg-slate-900/98 rounded-3xl p-6 sm:p-8 flex flex-col justify-center items-center text-center space-y-4 z-20 transition-all duration-200">
+                <div className="w-12 h-12 rounded-full bg-amber-500/10 border border-amber-500/30 flex items-center justify-center text-amber-400">
+                  <AlertCircle className="w-6 h-6 animate-bounce" />
+                </div>
+                <div className="space-y-1.5">
+                  <h4 className="text-sm font-black text-white uppercase tracking-wider">
+                    Confirm Clear Signature?
+                  </h4>
+                  <p className="text-xs text-slate-400 max-w-xs leading-relaxed">
+                    This will permanently wipe the current signature lines drawn on the client sign-off pad.
+                  </p>
+                </div>
+                <div className="flex gap-2 w-full max-w-xs pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowClearPadConfirm(false)}
+                    className="flex-1 bg-slate-950 hover:bg-slate-805 text-slate-400 font-bold py-2.5 rounded-xl border border-slate-800 transition-all text-xs cursor-pointer"
+                  >
+                    Keep Drawing
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearSignature();
+                      setShowClearPadConfirm(false);
+                    }}
+                    className="flex-1 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2.5 rounded-xl transition-all text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Clear It
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Buttons list */}
             <div className="flex gap-2 text-xs">
