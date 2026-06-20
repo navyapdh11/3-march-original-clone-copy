@@ -4,6 +4,7 @@ import { createServer as createViteServer } from "vite";
 import { calculateQuote } from "./src/utils/PricingCalculator";
 import { SERVICE_METADATA } from "./src/config/ServiceCatalog";
 import { initQueueSystem, enqueueJob, getQueueStats, getJobLogs } from "./src/utils/queue";
+import { handlePayloadCmsWebhook } from "./src/api/integrations/payload";
 
 async function startServer() {
   // Gracefully boot standard Redis/BullMQ (or In-Memory Fallback)
@@ -706,8 +707,14 @@ Please ensure package imports and network bindings are fully synchronized.`
   });
 
   // Provide a real JSON webhook bridge endpoint for Payload CMS if the user triggers the Integration Console
-  app.post("/api/integrations/payload", express.json(), (req, res) => {
+  app.post("/api/integrations/payload", express.json(), async (req, res) => {
     const payload = req.body;
+    
+    // Check if this is a standard Payload CMS hook (which contains 'collection' and 'operation')
+    if (payload.collection && payload.operation) {
+      return await handlePayloadCmsWebhook(req, res);
+    }
+    
     console.log("📥 Received live contact lead data for Payload CRM pipeline:", payload);
     
     // Simulate mapping & syncing
@@ -914,6 +921,116 @@ Offer helpful automated steps, guidelines on bio-cleansing sanitisation, or post
         timestamp: new Date().toISOString()
       });
     }
+  });
+
+  // ==========================================
+  // OPTION C & B: PERSISTENT STORAGE AND DYNAMIC COMMUNICATIONS
+  // ==========================================
+  const fsPromises = await import("fs/promises");
+  const QUOTES_FILE = path.join(process.cwd(), "quotes-store.json");
+
+  // Read quotes from database file
+  const getQuotesFromFile = async (): Promise<any[]> => {
+    try {
+      const data = await fsPromises.readFile(QUOTES_FILE, "utf8");
+      return JSON.parse(data);
+    } catch (e: any) {
+      if (e.code !== "ENOENT") {
+        console.error("⚠️ Failed to parse persistent quotes store, returning default.", e.message);
+      }
+      return [];
+    }
+  };
+
+  // Write quotes to database file
+  const saveQuotesToFile = async (quotes: any[]): Promise<boolean> => {
+    try {
+      await fsPromises.writeFile(QUOTES_FILE, JSON.stringify(quotes, null, 2), "utf8");
+      return true;
+    } catch (e: any) {
+      console.error("⚠️ Failed to write persistent quotes store file:", e.message);
+      return false;
+    }
+  };
+
+  // API Route: Retrieve all persisted quotes/bookings
+  app.get("/api/v1/persisted-quotes", async (req, res) => {
+    const quotes = await getQuotesFromFile();
+    return res.status(200).json({ success: true, count: quotes.length, data: quotes });
+  });
+
+  // API Route: Save or bulk sync all quotes
+  app.post("/api/v1/persisted-quotes/sync", express.json(), async (req, res) => {
+    const { quotes } = req.body;
+    if (!Array.isArray(quotes)) {
+      return res.status(400).json({ error: "Missing required quotes array for syncing." });
+    }
+    const success = await saveQuotesToFile(quotes);
+    
+    // Log event in background telemetry queue
+    await enqueueJob("cdp_event", {
+      eventName: "Quotes Registry Synced",
+      properties: { countSynced: quotes.length, persistence: "cloud_emulated_volume" }
+    }).catch(err => console.warn(err));
+
+    return res.status(200).json({ success, message: "Storage Persistence: Registry tables updated cleanly." });
+  });
+
+  // API Route: Add support for incoming WhatsApp messages/webhooks on national channels
+  app.post("/api/v1/webhooks/incoming-whatsapp", express.json(), async (req, res) => {
+    const { sender, text, payload } = req.body;
+    
+    console.log(`💬 Incoming WhatsApp from ${sender || "Client"}: ${text}`);
+
+    // Queue WhatsApp events to CDP dashboard and trigger logs
+    await enqueueJob("dispatch_notice", {
+      bookingId: `wa_inbound_${Math.floor(Math.random() * 90000 + 10000)}`,
+      clientName: sender || "WhatsApp Subscriber",
+      email: "whatsapp-receiver@aastaclean.com.au",
+      phone: sender || "0400 000 000",
+      serviceName: "Omnichannel WhatsApp Webhook",
+      totalAmount: 0
+    }).catch(err => console.warn(err));
+
+    return res.status(200).json({
+      success: true,
+      sender: sender || "System",
+      receivedText: text || "",
+      autoResponse: "AAL Bio-cleansing dispatch received. Your supervisor has updated local roster states accordingly.",
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  // API Route: Add support for incoming SMS messages/webhooks
+  app.post("/api/v1/webhooks/incoming-sms", express.json(), async (req, res) => {
+    const { sender, text } = req.body;
+    
+    console.log(`📲 Incoming SMS Broadcast: From ${sender || "Operator"} -> ${text}`);
+
+    await enqueueJob("cdp_event", {
+      eventName: "Inbound SMS Dispatch Captured",
+      properties: { phone: sender, length: text?.length || 0 }
+    }).catch(err => console.warn(err));
+
+    return res.status(200).json({
+      success: true,
+      sender: sender || "System",
+      receivedText: text || "",
+      message: "Gateway 200 OK. Standard SMS telemetry piped gracefully."
+    });
+  });
+
+  // API Route: Audit user login actions for multi-role security certification
+  app.post("/api/v1/auth/login-event", express.json(), async (req, res) => {
+    const { userId, email, role } = req.body;
+    console.log(`🔐 Securing Session: User ${email} logged in with role [${role?.toUpperCase()}] at ${new Date().toLocaleTimeString()}`);
+    
+    await enqueueJob("cdp_event", {
+      eventName: "User Role Session Established",
+      properties: { userId, email, role, cryptology: "ISO 27001 TLS" }
+    });
+
+    return res.status(200).json({ success: true, timestamp: new Date().toISOString() });
   });
 
   // Vite configuration check and asset middleware pipelines

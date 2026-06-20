@@ -34,6 +34,7 @@ import {
   Check
 } from "lucide-react";
 import { QuoteRequest, ConnectionLog, Cleaner } from "../types";
+import { getSentEmails, AastaCleanEmail } from "../utils/emailPersist";
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -88,7 +89,24 @@ export default function CustomerDashboard({
   // State elements
   const [selectedDayOffset, setSelectedDayOffset] = useState<number>(2); // Horizontal date strip selection (e.g. June 5th)
   const [loyaltyCredits, setLoyaltyCredits] = useState<number>(45);
-  const [activeTab, setActiveTab] = useState<"summary" | "proof" | "billing" | "past" | "analytics">("summary");
+  const [activeTab, setActiveTab] = useState<"summary" | "proof" | "billing" | "past" | "analytics" | "communications">("summary");
+
+  // Load sent emails for Sarah Reynolds (and sync via event and interval)
+  const [emails, setEmails] = useState<AastaCleanEmail[]>([]);
+  const [selectedEmailId, setSelectedEmailId] = useState<string | null>(null);
+  useEffect(() => {
+    const loadEmails = () => {
+      const list = getSentEmails("sarah.reynolds@enterprise.com.au");
+      setEmails(list);
+    };
+    loadEmails();
+    window.addEventListener("aastaclean_email_sent", loadEmails);
+    const interval = setInterval(loadEmails, 5000);
+    return () => {
+      window.removeEventListener("aastaclean_email_sent", loadEmails);
+      clearInterval(interval);
+    };
+  }, []);
   
   // Rating states
   const [hasRated, setHasRated] = useState(false);
@@ -579,6 +597,28 @@ export default function CustomerDashboard({
           >
             <TrendingUp className="w-4 h-4 text-purple-400" />
             <span>Market Analytics</span>
+          </button>
+
+          <button
+            id="tab-btn-communications"
+            onClick={() => {
+              setActiveTab("communications");
+              onTriggerLog({
+                id: `tab_communications_${Date.now()}`,
+                type: "system",
+                status: "info",
+                message: "📧 Customer toggled active tab to 'Customer Communications'",
+                timestamp: new Date().toLocaleTimeString(),
+              });
+            }}
+            className={`px-5 py-3 rounded-2xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-2 border ${
+              activeTab === "communications"
+                ? "bg-amber-600/10 border-amber-500/30 text-amber-400 font-extrabold shadow-sm"
+                : "bg-transparent border-transparent text-slate-400 hover:text-white"
+            }`}
+          >
+            <MessageCircle className="w-4 h-4 text-amber-400" />
+            <span>Communications Inbox</span>
           </button>
         </div>
 
@@ -1663,6 +1703,164 @@ export default function CustomerDashboard({
 
             </div>
 
+          </div>
+        )}
+
+        {/* --- CUSTOMER COMMUNICATIONS INBOX VIEW --- */}
+        {activeTab === "communications" && (
+          <div id="communications-inbox-view" className="space-y-8 animate-fade-in font-mono text-slate-100">
+            {/* Header banner */}
+            <div className="bg-slate-900 border border-amber-500/10 rounded-3xl p-6 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-32 h-32 bg-amber-500/5 rounded-full blur-2xl pointer-events-none" />
+              <p className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-widest flex items-center gap-1.5 animate-pulse">
+                <MessageCircle className="w-3.5 h-3.5" /> High-Touch Communications Hub & Audit Ledger
+              </p>
+              <h3 className="text-xl font-bold text-white mt-1">My Secure Transactional Correspondence</h3>
+              <p className="text-xs text-slate-400 mt-1 max-w-4xl font-sans font-normal">
+                Real-time SMTP transmission certificates and digital receipts relayed from our cleaners on site and corporate offices. Select an message to view details.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              {/* Mail list - Left col (5 Columns) */}
+              <div className="lg:col-span-5 bg-slate-900/60 p-5 rounded-3xl border border-slate-800/80 space-y-4">
+                <div className="flex items-center justify-between border-b border-slate-800/60 pb-3">
+                  <h4 className="font-extrabold text-white text-xs uppercase tracking-wider flex items-center gap-2">
+                    📥 System Correspondence ({emails.length})
+                  </h4>
+                  <span className="text-[9px] text-zinc-500 uppercase font-bold">Encrypted Node</span>
+                </div>
+
+                <div className="space-y-2 max-h-[500px] overflow-y-auto pr-1">
+                  {emails.length === 0 ? (
+                    <div className="text-center py-12 text-slate-500 text-xs font-sans">
+                      No communication records registered under your profile yet.
+                    </div>
+                  ) : (
+                    emails.map((email, idx) => (
+                      <button
+                        key={email.id || idx}
+                        onClick={() => {
+                          setSelectedEmailId(email.id);
+                          onTriggerLog({
+                            id: `view_comm_item_${Date.now()}`,
+                            type: "system",
+                            status: "info",
+                            message: `📩 Customer opened synchronized email notification: "${email.subject}"`,
+                            timestamp: new Date().toLocaleTimeString()
+                          });
+                        }}
+                        className={`w-full text-left p-3.5 rounded-2xl border transition-all duration-200 cursor-pointer outline-none focus:outline-none flex flex-col gap-1.5 ${
+                          selectedEmailId === email.id
+                            ? "bg-amber-500/10 border-amber-500/40 text-amber-100"
+                            : "bg-slate-950/40 border-slate-850 hover:border-slate-800 hover:bg-slate-950/60"
+                        }`}
+                      >
+                        <div className="flex justify-between items-center text-[10px] uppercase font-bold">
+                          <span className={`px-2 py-0.5 rounded ${
+                            email.sender === "Admin Office" 
+                              ? "bg-indigo-900/40 text-indigo-400 border border-indigo-500/20" 
+                              : "bg-emerald-900/40 text-emerald-400 border border-emerald-500/20"
+                          }`}>
+                            {email.sender}
+                          </span>
+                          <span className="text-slate-500">{email.timestamp.split(",")[0]}</span>
+                        </div>
+                        <h5 className="font-extrabold text-white text-[11px] tracking-tight leading-snug line-clamp-1">{email.subject}</h5>
+                        <p className="text-[10px] text-slate-400 font-sans line-clamp-2 leading-relaxed font-normal">{email.bodyPreview}</p>
+                        <div className="flex justify-between items-center text-[9px] mt-1 border-t border-slate-850/40 pt-1.5">
+                          <span className="text-slate-500 font-mono">ID: {email.id.toUpperCase()}</span>
+                          <span className="text-emerald-400 font-mono flex items-center gap-1">
+                            ● Delivered
+                          </span>
+                        </div>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              {/* Mail body reader - Right col (7 Columns) */}
+              <div className="lg:col-span-7 bg-slate-900/40 p-6 rounded-3xl border border-slate-800/80 space-y-4">
+                {(() => {
+                  const currentEmail = emails.find(e => e.id === selectedEmailId) || emails[0];
+                  if (!currentEmail) {
+                    return (
+                      <div className="h-96 flex flex-col items-center justify-center text-slate-500 text-xs font-sans">
+                        <MessageCircle className="w-8 h-8 text-slate-700 mb-2 animate-pulse" />
+                        <span>Select system correspondence list on left to inspect envelope.</span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="space-y-4 animate-fade-in">
+                      <div className="flex justify-between items-start border-b border-slate-800 pb-4">
+                        <div>
+                          <p className="text-[10px] uppercase font-bold text-amber-500 tracking-wider">Secure Communication Certificate</p>
+                          <h4 className="text-md font-extrabold text-white mt-1 leading-normal">{currentEmail.subject}</h4>
+                          <div className="flex gap-4 text-[10px] text-slate-400 mt-2 font-sans font-normal">
+                            <span>From: <strong className="text-indigo-400">{currentEmail.sender}</strong></span>
+                            <span>To: <strong className="text-slate-300">{currentEmail.recipient}</strong></span>
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-slate-500 font-mono">{currentEmail.timestamp}</span>
+                          <div className="mt-1.5 inline-flex items-center gap-1 text-[9px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded border border-emerald-500/20 font-bold uppercase tracking-wider">
+                            SMTP Success
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Mock Device Container styled matching a printed receipt email */}
+                      <div className="bg-white rounded-2xl border border-slate-300 p-5 font-sans text-slate-800 space-y-4 shadow-inner">
+                        <div className="flex justify-between items-center border-b border-gray-250 pb-3">
+                          <div>
+                            <h3 className="font-extrabold text-xs text-indigo-700 m-0 tracking-tight uppercase">AASTACLEAN OFFICIAL COMMUNICATION</h3>
+                            <p className="text-[9px] text-slate-400 uppercase tracking-widest mt-0.5">Accredited Western Australia Network</p>
+                          </div>
+                          <span className="text-[9px] font-mono text-slate-400 bg-gray-100 p-1 rounded font-bold">TLS SECURE</span>
+                        </div>
+
+                        <div className="text-[11px] leading-relaxed text-slate-700 space-y-3">
+                          <p>Dear Customer / Site Representative,</p>
+                          <p className="font-normal">{currentEmail.bodyPreview}</p>
+                          <p>
+                            All parameters of this correspondence have been digitally logged into our AusBuild3D & AastaClean CRM systems. As a key metric for client confidence, we archive these milestones directly under your active regional hub.
+                          </p>
+                          <p className="text-slate-400 text-[10px] italic font-sans border-t border-gray-200 pt-2 mt-4 font-normal">
+                            This is an automated administrative notification dispatched via the self-hosted Hyvor Relay server to ensure lightning-fast deliverability. Outbound latency: &lt;4ms.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex gap-3 justify-end pt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            // Mock raw HTML source presentation
+                            alert(`📜 SMTP Header Log:\n\nMessage-ID: <${currentEmail.id}@smtp.aastaclean.com.au>\nSender: ${currentEmail.sender}\nReceiving-Server: MX.AS.GOV.AU\nRoute: Self-hosted Hyvor Relay (103.41.28.18)\nStatus: 250 OK Delivered`);
+                          }}
+                          className="px-4 py-2 border border-slate-850 text-slate-400 hover:text-white rounded-xl text-xs hover:bg-slate-950/70 cursor-pointer font-bold transition-all"
+                        >
+                          Show SMTP Raw Header
+                        </button>
+                        
+                        <button
+                          type="button"
+                          onClick={() => {
+                            alert("⬇️ Dispatching digital transaction certificate copy to browser downloads (Mocked PDF payload).");
+                          }}
+                          className="px-4 py-2 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 font-black rounded-xl text-xs flex items-center gap-1.5 cursor-pointer shadow-lg transition-all"
+                        >
+                          <Download className="w-3.5 h-3.5 text-slate-950" /> Download Copy
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
           </div>
         )}
 

@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Phone, Send, Code, ShieldCheck, HelpCircle, Sparkles, Sun, Moon } from "lucide-react";
 import { useTheme } from "../context/ThemeContext";
+import { useAuth } from "../context/AuthContext";
 
 interface NavbarProps {
   onOpenQuote: (service?: string) => void;
@@ -8,6 +9,7 @@ interface NavbarProps {
   onToggleDevMode: () => void;
   currentView: "client" | "admin" | "cleaner" | "seo" | "developer" | "services" | "pricing" | "dashboard" | "city-hub";
   onChangeView: (view: "client" | "admin" | "cleaner" | "seo" | "developer" | "services" | "pricing" | "dashboard" | "city-hub") => void;
+  onOpenAuth?: (mode: "login" | "signup") => void;
 }
 
 export default function Navbar({ 
@@ -15,10 +17,12 @@ export default function Navbar({
   isDevMode, 
   onToggleDevMode,
   currentView,
-  onChangeView
+  onChangeView,
+  onOpenAuth
 }: NavbarProps) {
   const [scrolled, setScrolled] = useState(false);
   const { daylightHighContrast, setDaylightHighContrast } = useTheme();
+  const { user, logout } = useAuth();
 
   // Monitor scrolling to add backdrop blur
   useEffect(() => {
@@ -180,11 +184,68 @@ export default function Navbar({
             {/* Direct Phone Call */}
             <a
               href="tel:08926600"
-              className="hidden sm:flex items-center gap-2 px-3 py-2 text-sm font-semibold text-slate-700 hover:text-red-500 rounded-xl hover:bg-slate-50 transition-all"
+              className="hidden lg:flex items-center gap-2 px-3 py-2 text-sm font-semibold text-slate-700 hover:text-red-500 rounded-xl hover:bg-slate-50 transition-all"
             >
               <Phone className="w-4 h-4 text-purple-700" />
               <span>08 9266 00</span>
             </a>
+
+            {/* Secure Multi-role User Session State Widget */}
+            {user ? (
+              <div className="relative group/auth">
+                <button className="flex items-center gap-1.5 p-1 text-slate-700 hover:bg-slate-50 border border-slate-200/65 rounded-full transition-all cursor-pointer">
+                  <div className={`w-8 h-8 rounded-full bg-gradient-to-br ${user.avatarColor} text-white font-extrabold flex items-center justify-center text-xs shadow-sm shadow-indigo-150`}>
+                    {user.name.charAt(0).toUpperCase()}
+                  </div>
+                  <div className="hidden lg:block text-left px-1">
+                    <div className="text-[11px] font-black text-slate-800 leading-tight max-w-[90px] truncate">{user.name}</div>
+                    <div className="text-[9px] text-indigo-600 font-bold uppercase tracking-wider -mt-0.5">{user.role}</div>
+                  </div>
+                </button>
+                
+                {/* Dropdown Menu */}
+                <div className="absolute right-0 top-10 pointer-events-none group-hover/auth:pointer-events-auto opacity-0 group-hover/auth:opacity-100 transition-all duration-200 bg-slate-900 border border-slate-800 p-3.5 rounded-2xl w-48 shadow-2xl z-50 text-white space-y-2">
+                  <div className="text-[9px] text-slate-400 font-mono tracking-wide truncate">{user.email}</div>
+                  <hr className="border-slate-800" />
+                  <button
+                    onClick={() => onChangeView("dashboard")}
+                    className="w-full text-left text-xs hover:text-indigo-400 font-bold py-1 flex items-center gap-2 cursor-pointer transition-colors"
+                  >
+                    📲 Customer Dashboard
+                  </button>
+                  {(user.role === "admin") && (
+                    <button
+                      onClick={() => onChangeView("admin")}
+                      className="w-full text-left text-xs hover:text-indigo-400 font-bold py-1 flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      👑 Admin Panel
+                    </button>
+                  )}
+                  {(user.role === "cleaner" || user.role === "admin") && (
+                    <button
+                      onClick={() => onChangeView("cleaner")}
+                      className="w-full text-left text-xs hover:text-indigo-400 font-bold py-1 flex items-center gap-2 cursor-pointer transition-colors"
+                    >
+                      📱 Cleaners' App
+                    </button>
+                  )}
+                  <button
+                    onClick={logout}
+                    className="w-full text-left text-xs text-red-400 hover:text-red-300 font-extrabold py-1.5 border-t border-slate-800 mt-2 cursor-pointer flex items-center gap-2 transition-colors"
+                  >
+                    🚪 Secure Log Out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                onClick={() => onOpenAuth?.("login")}
+                className="flex items-center gap-1.5 px-3.5 py-2 hover:bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 transition-all cursor-pointer"
+              >
+                <ShieldCheck className="w-4 h-4 text-indigo-600" />
+                <span className="hidden sm:inline">Sign In</span>
+              </button>
+            )}
 
             {/* Quote CTA Button */}
             <button

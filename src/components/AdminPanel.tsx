@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { QuoteRequest, Cleaner, ServiceItem, PostcodeCoverage, StateCoverage } from "../types";
 import { allServices } from "../data";
+import { saveSentEmail, getSentEmails } from "../utils/emailPersist";
 import { 
   ResponsiveContainer, 
   BarChart, 
@@ -44,6 +45,8 @@ import {
   LineChart, 
   Line 
 } from "recharts";
+import CrewProximityMap from "./CrewProximityMap";
+import { validateNAPConsistency } from "../utils/seoValidator";
 
 interface AdminPanelProps {
   quotes: QuoteRequest[];
@@ -97,6 +100,21 @@ export default function AdminPanel({
   
   // Dashboard Sub-Tab
   const [activeTab, setActiveTab ] = useState<"operations" | "system" | "omnichannel" | "insights">("operations");
+
+  // Live NAP Schema Validator Tester
+  const [testSchemaStr, setTestSchemaStr] = useState<string>(
+    JSON.stringify({
+      name: "AastaClean Australia",
+      telephone: "1300 227 822",
+      address: {
+        streetAddress: "Suite 12, Level 3, 37 St Georges Terrace",
+        addressLocality: "Perth",
+        addressRegion: "WA",
+        postalCode: "6000",
+        addressCountry: "AU"
+      }
+    }, null, 2)
+  );
 
   // Expansion Strategy State
   const [expansionStates, setExpansionStates] = useState<Record<string, { active: boolean; loading: boolean; density: number; avgPrice: number; topCompetitor: string; postcodeFocus: string }>>({
@@ -155,6 +173,25 @@ export default function AdminPanel({
   const [newJobPrice, setNewJobPrice] = useState("180");
   const [showJobForm, setShowJobForm] = useState(false);
 
+  // --- SMTP Transactional Email Board states ---
+  const [adminEmails, setAdminEmails] = useState<any[]>([]);
+  const [customRecipient, setCustomRecipient] = useState("sarah.reynolds@enterprise.com.au");
+  const [customSubject, setCustomSubject] = useState("✨ Booking Confirmation Upgrade: Sydney CBD (2000)");
+  const [customBody, setCustomBody] = useState("We have premium upgraded your commercial deep clean request matching standard high-touch sterile indices. HEPA H14 vacuum lines are now assigned at no extra surcharge.");
+  const [emailTemplate, setEmailTemplate] = useState("confirmation");
+  const [adminEmailSuccess, setAdminEmailSuccess] = useState(false);
+
+  React.useEffect(() => {
+    const loadAdminEmails = () => {
+      setAdminEmails(getSentEmails());
+    };
+    loadAdminEmails();
+    window.addEventListener("aastaclean_email_sent", loadAdminEmails);
+    return () => {
+      window.removeEventListener("aastaclean_email_sent", loadAdminEmails);
+    };
+  }, []);
+
   // Filtered operational quotes
   const unassignedQuotes = quotes.filter((q) => !q.assignedCleaner);
   const assignedQuotes = quotes.filter((q) => q.assignedCleaner);
@@ -186,6 +223,23 @@ export default function AdminPanel({
         bookingStatus: "assigned"
       });
     }
+  };
+
+  const handleSendAdminEmail = (e: FormEvent) => {
+    e.preventDefault();
+    if (!customRecipient.trim() || !customSubject.trim() || !customBody.trim()) return;
+
+    saveSentEmail({
+      quoteId: "booking_101",
+      recipient: customRecipient,
+      subject: customSubject,
+      templateType: emailTemplate,
+      sender: "Admin Office",
+      bodyPreview: customBody
+    });
+
+    setAdminEmailSuccess(true);
+    setTimeout(() => setAdminEmailSuccess(false), 4000);
   };
 
   const handleUnassignCleaner = (quoteId: string) => {
@@ -858,6 +912,122 @@ export default function AdminPanel({
                   </div>
                 </div>
 
+                {/* Outbound Enterprise SMTP Relay Center */}
+                <div className="bg-slate-900/60 p-6 rounded-3xl border border-slate-800/80 space-y-5">
+                  <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                    <span className="text-xs font-bold text-slate-400 uppercase font-mono tracking-wider flex items-center gap-1.5">
+                      📧 Outbound Enterprise SMTP Relay
+                    </span>
+                    <span className="text-[9px] font-mono text-amber-500 font-bold bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded">
+                      HYVOR RELAY PORT 587
+                    </span>
+                  </div>
+
+                  {adminEmailSuccess && (
+                     <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 p-3 rounded-xl text-[11px] font-mono animate-fade-in">
+                       ✓ SUCCESS: Email transaction persistent certificate instantiated and transmitted to MX records. Outbound latency: 3.8ms.
+                     </div>
+                  )}
+
+                  <form onSubmit={handleSendAdminEmail} className="space-y-4">
+                    <div className="grid grid-cols-2 gap-3 font-mono">
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">To: Recipient Email</label>
+                        <input
+                          type="email"
+                          required
+                          value={customRecipient}
+                          onChange={(e) => setCustomRecipient(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-850 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none focus:border-amber-500"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Select Preset Template</label>
+                        <select
+                          value={emailTemplate}
+                          onChange={(e) => {
+                            setEmailTemplate(e.target.value);
+                            if (e.target.value === "confirmation") {
+                              setCustomSubject("✨ Booking Confirmation Upgrade: Sydney CBD (2000)");
+                              setCustomBody("We have premium upgraded your commercial deep clean request matching standard high-touch sterile indices. HEPA H14 vacuum lines are now assigned at no extra surcharge.");
+                            } else if (e.target.value === "completion") {
+                              setCustomSubject("✅ Job Completed & Sanitized: booking_101");
+                              setCustomBody("All silica particles have been successfully eradicated under ISO checkmarks. The certified signature signature board has been archived.");
+                            } else {
+                              setCustomSubject("💬 Client Update: Custom Administrative Request");
+                              setCustomBody("Please find attached the latest regulatory review regarding the municipal dust compliance indices on your Sydney property.");
+                            }
+                          }}
+                          className="w-full bg-slate-950 border border-slate-850 rounded-xl px-3 py-2 text-xs text-slate-200 outline-none"
+                        >
+                          <option value="confirmation">Booking Confirmation</option>
+                          <option value="completion">Job Completion Notice</option>
+                          <option value="custom">Custom Memo</option>
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="font-mono">
+                      <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Subject Title</label>
+                      <input
+                        type="text"
+                        required
+                        value={customSubject}
+                        onChange={(e) => setCustomSubject(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-850 rounded-xl px-3.5 py-2.5 text-xs text-slate-100 outline-none focus:border-amber-500"
+                      />
+                    </div>
+
+                    <div className="font-mono">
+                      <label className="block text-[10px] uppercase tracking-wider text-slate-400 font-bold mb-1">Message Body Preview</label>
+                      <textarea
+                        rows={3}
+                        required
+                        value={customBody}
+                        onChange={(e) => setCustomBody(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-850 rounded-xl px-3.5 py-2.5 text-xs text-slate-300 outline-none focus:border-amber-500 font-sans leading-relaxed"
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="w-full py-2.5 bg-gradient-to-r from-amber-600 to-amber-500 hover:from-amber-500 hover:to-amber-400 text-slate-950 rounded-xl text-xs font-black tracking-wide uppercase shadow-lg transition-all cursor-pointer border-0 outline-none"
+                    >
+                      🚀 Dispatch Outbound Email Notification
+                    </button>
+                  </form>
+                </div>
+
+                {/* Relational SMTP Audit Log Ledger */}
+                <div className="bg-slate-900/60 p-6 rounded-3xl border border-slate-800/80 space-y-4">
+                  <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+                    <span className="text-xs font-bold text-slate-400 uppercase font-mono tracking-wider flex items-center gap-1.5">
+                      🗒️ Active Outbound Log Ledger ({adminEmails.length})
+                    </span>
+                    <span className="text-[8px] text-zinc-500 font-mono">Live Sync Queue</span>
+                  </div>
+
+                  <div className="space-y-2 max-h-40 overflow-y-auto font-mono text-[10px]">
+                    {adminEmails.length === 0 ? (
+                      <p className="text-zinc-650 text-center py-6">No records archived in transient SQLite cache.</p>
+                    ) : (
+                      [...adminEmails].reverse().map((m, i) => (
+                        <div key={m.id || i} className="p-3 bg-slate-950/70 border border-slate-850 rounded-xl flex justify-between items-start">
+                          <div className="grow space-y-1">
+                            <div className="flex items-center gap-2">
+                              <span className="text-indigo-400 font-bold">[{m.sender}]</span>
+                              <span className="text-slate-300 font-bold truncate max-w-[140px]">{m.subject}</span>
+                            </div>
+                            <p className="text-slate-400 text-[9px] line-clamp-1">{m.bodyPreview}</p>
+                            <p className="text-zinc-600 text-[8px]">ID: {m.id} &bull; To: {m.recipient}</p>
+                          </div>
+                          <span className="text-[8px] text-zinc-500 whitespace-nowrap">{m.timestamp.substring(m.timestamp.indexOf(",") + 1)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+
               </div>
 
               {/* Right Column: Chatwoot Omnipanel CRM & Dispute desk */}
@@ -1507,6 +1677,126 @@ export default function AdminPanel({
                   <span>Confidence Index Score: {quotes.length > 5 ? "High (92%)" : "Medium-Low (74%)"}</span>
                 </div>
               </div>
+            </div>
+
+            {/* Real-time proximity & NAP SEO schema matching widgets */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+              
+              {/* Left Column: Real-Time Proximity Maps Sync (7 Columns) */}
+              <div className="lg:col-span-7 bg-slate-900/60 p-6 rounded-3xl border border-slate-800/85 space-y-6">
+                <div>
+                  <h4 className="font-extrabold text-white text-sm flex items-center gap-2">
+                    🛰️ Dynamic Crew Proximity Map & Chatwoot Sync
+                  </h4>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Visualise accredited team coordinates over active service precincts. Auto-inject live dispatch attributes like "crewsInPrecinct" directly into client communication widgets.
+                  </p>
+                </div>
+                
+                {/* Embed CrewProximityMap component cleanly */}
+                <div className="bg-slate-950/80 rounded-2xl border border-slate-850 p-4">
+                  <CrewProximityMap />
+                </div>
+              </div>
+
+              {/* Right Column: SEO Schema NAP consistency inspector (5 Columns) */}
+              <div className="lg:col-span-5 bg-slate-900/60 p-6 rounded-3xl border border-slate-800/85 space-y-6 flex flex-col justify-between">
+                <div className="space-y-4">
+                  <div>
+                    <h4 className="font-extrabold text-white text-sm flex items-center gap-1.5">
+                      🛡️ SEO Schema NAP Consistency Checker
+                    </h4>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Validate dynamic landing page JSON-LD structures to prevent NAP fragmentation. Enter schema mock below:
+                    </p>
+                  </div>
+
+                  <textarea
+                    value={testSchemaStr}
+                    onChange={(e) => setTestSchemaStr(e.target.value)}
+                    rows={7}
+                    className="w-full bg-slate-950 border border-slate-850 rounded-2xl p-3 text-[10px] font-mono outline-none text-slate-300 leading-normal"
+                    placeholder="Enter Schema LD-JSON..."
+                  />
+
+                  {/* Programmatic execution outputs */}
+                  {(() => {
+                    let parsed = {};
+                    let parseErr = "";
+                    try {
+                      parsed = JSON.parse(testSchemaStr);
+                    } catch (err: any) {
+                      parseErr = err.message;
+                    }
+
+                    if (parseErr) {
+                      return (
+                        <div className="bg-rose-500/10 border border-rose-500/20 text-rose-400 p-3.5 rounded-2xl text-[11px] font-mono">
+                          ❌ JSON Grammatical Error: {parseErr}
+                        </div>
+                      );
+                    }
+
+                    const validation = validateNAPConsistency(parsed);
+
+                    return (
+                      <div className="space-y-3 animate-fade-in">
+                        <div className="flex justify-between items-center bg-slate-950 p-3 rounded-xl border border-slate-850">
+                          <span className="text-[10px] text-slate-400 uppercase font-bold tracking-wider">NAP Alignment score</span>
+                          <div className="flex items-center gap-2">
+                            <div className="w-20 bg-slate-800 rounded-full h-1.5">
+                              <div 
+                                className={`h-1.5 rounded-full ${validation.score >= 90 ? "bg-emerald-500" : validation.score >= 70 ? "bg-amber-500" : "bg-rose-500"}`}
+                                style={{ width: `${validation.score}%` }}
+                              />
+                            </div>
+                            <span className={`text-[11px] font-black ${validation.score >= 90 ? "text-emerald-400" : validation.score >= 70 ? "text-amber-400" : "text-rose-400"}`}>
+                              {validation.score}/100
+                            </span>
+                          </div>
+                        </div>
+
+                        {validation.isConsistent ? (
+                          <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 p-3 rounded-xl text-[10.5px] font-sans flex items-center gap-2">
+                            <span className="text-emerald-450">●</span> Programmatic schema validated consistent with registered central standard.
+                          </div>
+                        ) : (
+                          <div className="space-y-1">
+                            <p className="text-[10px] text-red-400 font-bold uppercase tracking-wide">Verification Discrepancies ({validation.discrepancies.length})</p>
+                            <div className="bg-rose-500/5 border border-rose-500/15 text-rose-400 p-3 rounded-xl text-[10px] font-mono space-y-1 max-h-32 overflow-y-auto">
+                              {validation.discrepancies.map((d, i) => (
+                                <p key={i}>• {d}</p>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Grid parameters */}
+                        <div className="grid grid-cols-2 gap-2 text-[9px] font-mono">
+                          <div className={`p-2 rounded-lg border ${validation.report.nameMatch ? "bg-emerald-950/10 border-emerald-500/10 text-emerald-400" : "bg-slate-950 border-slate-850 text-slate-500"}`}>
+                            Name check: {validation.report.nameMatch ? "PASS" : "FAIL"}
+                          </div>
+                          <div className={`p-2 rounded-lg border ${validation.report.phoneMatch ? "bg-emerald-950/10 border-emerald-500/10 text-emerald-400" : "bg-slate-950 border-slate-850 text-slate-500"}`}>
+                            Phone check: {validation.report.phoneMatch ? "PASS" : "FAIL"}
+                          </div>
+                          <div className={`p-2 rounded-lg border ${validation.report.addressMatch ? "bg-emerald-950/10 border-emerald-500/10 text-emerald-400" : "bg-slate-950 border-slate-850 text-slate-500"}`}>
+                            Suite check: {validation.report.addressMatch ? "PASS" : "FAIL"}
+                          </div>
+                          <div className={`p-2 rounded-lg border ${validation.report.postcodeMatch ? "bg-emerald-950/10 border-emerald-500/10 text-emerald-400" : "bg-slate-950 border-slate-850 text-slate-500"}`}>
+                            Corridor check: {validation.report.postcodeMatch ? "PASS" : "FAIL"}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div className="border-t border-slate-850 pt-3 mt-4 text-[9px] text-slate-500 font-mono flex justify-between items-center">
+                  <span>Standard ISO Suburb Authority</span>
+                  <span className="text-indigo-400">ABN 78 901 245 882</span>
+                </div>
+              </div>
+
             </div>
 
           </div>

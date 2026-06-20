@@ -9,6 +9,8 @@ import CoverageCertifications from "./components/CoverageCertifications";
 import QuoteModal from "./components/QuoteModal";
 import FAQ from "./components/FAQ";
 import Footer from "./components/Footer";
+import { useAuth } from "./context/AuthContext";
+import AuthModal from "./components/AuthModal";
 
 // New components
 import AdminPanel from "./components/AdminPanel";
@@ -26,6 +28,7 @@ import { QuoteRequest, ConnectionLog, WebhookConfig, Cleaner, ServiceItem, State
 import { defaultWebhookConfig, allServices } from "./data";
 import { Copy, Terminal, Database, Check, AlertCircle, Sparkles, Code, Link2 } from "lucide-react";
 import { safeLocalStorage as localStorage } from "./utils/storageFallback";
+import { trackQuoteAndSyncCRM } from "./integrations/rudderstack";
 
 const DEFAULT_CLEANERS: Cleaner[] = [
   { id: "cleaner_1", name: "Liam Vance", phone: "0412 111 222", email: "liam.vance@aastaclean.com.au", status: "active", rating: 4.9 },
@@ -200,6 +203,61 @@ function AppContent() {
   const [cleaners, setCleaners] = useState<Cleaner[]>(DEFAULT_CLEANERS);
   const [currentView, setCurrentView] = useState<"client" | "admin" | "cleaner" | "seo" | "developer" | "services" | "pricing" | "dashboard" | "city-hub">("client");
 
+  // Authentication Dialog & Role states
+  const { user, logout } = useAuth();
+  const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<"login" | "signup" | "forgot">("login");
+
+  // Option C: Save and retrieve quotes from the persistent cloud database emulated on server
+  useEffect(() => {
+    let isMounted = true;
+    const fetchPersistedQuotes = async () => {
+      try {
+        const response = await fetch("/api/v1/persisted-quotes");
+        if (response.ok) {
+          const resJson = await response.json();
+          if (resJson.success) {
+            if (resJson.count > 0) {
+              if (isMounted) setQuotes(resJson.data);
+            } else {
+              // If backend array returns empty, seed it with INITIAL_QUOTES!
+              await fetch("/api/v1/persisted-quotes/sync", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ quotes: INITIAL_QUOTES })
+              });
+            }
+          }
+        }
+      } catch (e) {
+        console.warn("⚠️ Failed connection to cloud persistent quotes server. Operating locally in-browser.", e);
+      }
+    };
+    fetchPersistedQuotes();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Sync quotes to the persistent server database backend when mutated
+  useEffect(() => {
+    if (quotes && quotes.length > 0 && quotes !== INITIAL_QUOTES) {
+      const syncQuotes = async () => {
+        try {
+          await fetch("/api/v1/persisted-quotes/sync", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ quotes })
+          });
+        } catch (e) {
+          console.error("⚠️ Persistent quotes syncing failure", e);
+        }
+      };
+      // Trigger update
+      syncQuotes();
+    }
+  }, [quotes]);
+
   // Local state for tracking the webhook parameter settings
   const [webhookConfig, setWebhookConfig] = useState<WebhookConfig>(defaultWebhookConfig);
 
@@ -265,6 +323,17 @@ function AppContent() {
   // Trigger when a quote gets successfully requested inside the modal
   const handleQuoteSubmit = async (newQuote: QuoteRequest) => {
     setQuotes((prev) => [...prev, newQuote]);
+
+    // Track event via Rudderstack & sync to Twenty CRM
+    trackQuoteAndSyncCRM({
+      id: newQuote.id,
+      clientName: newQuote.name,
+      email: newQuote.email,
+      phone: newQuote.phone,
+      serviceId: newQuote.serviceName,
+      postcode: newQuote.postcode,
+      estimatedTotal: newQuote.estimatedTotal
+    }).catch(err => console.error("⚠️ Rudderstack telemetry error:", err));
 
     // 1. Log to developers console
     addLog({
@@ -507,6 +576,44 @@ function AppContent() {
   };
 
   const handleViewChange = (view: "client" | "admin" | "cleaner" | "seo" | "developer" | "services" | "pricing" | "dashboard" | "city-hub") => {
+    // Role based security locks
+    if (view === "admin" && (!user || user.role !== "admin")) {
+      setIsAuthOpen(true);
+      setAuthInitialMode("login");
+      addLog({
+        id: `auth_gate_admin_${Date.now()}`,
+        type: "system",
+        status: "warning",
+        message: "🔐 Security Gate: Access to Coordinator Desk requires active 'Admin' role credentials.",
+        timestamp: new Date().toLocaleTimeString()
+      });
+      return;
+    }
+    if (view === "cleaner" && (!user || (user.role !== "cleaner" && user.role !== "admin"))) {
+      setIsAuthOpen(true);
+      setAuthInitialMode("login");
+      addLog({
+        id: `auth_gate_cleaner_${Date.now()}`,
+        type: "system",
+        status: "warning",
+        message: "🔐 Security Gate: Access to Field Crew Portal requires registered 'Cleaner/Technician' credentials.",
+        timestamp: new Date().toLocaleTimeString()
+      });
+      return;
+    }
+    if (view === "dashboard" && !user) {
+      setIsAuthOpen(true);
+      setAuthInitialMode("login");
+      addLog({
+        id: `auth_gate_dashboard_${Date.now()}`,
+        type: "system",
+        status: "info",
+        message: "📲 Account Lobby: Please log in or sign up to access your tailored Client Session Dashboard.",
+        timestamp: new Date().toLocaleTimeString()
+      });
+      return;
+    }
+
     setCurrentView(view);
     if (view === "developer") {
       setIsDevMode(true);
@@ -635,6 +742,10 @@ function AppContent() {
         onToggleDevMode={toggleDevMode}
         currentView={currentView}
         onChangeView={handleViewChange}
+        onOpenAuth={(mode) => {
+          setIsAuthOpen(true);
+          setAuthInitialMode(mode);
+        }}
       />
 
       {/* Spacing to clear fixed navbar */}
@@ -761,6 +872,14 @@ function AppContent() {
         services={dynServices}
         postcodes={dynPostcodes}
         states={dynStates}
+      />
+
+      {/* Secure Role-based user authentication modal */}
+      <AuthModal
+        isOpen={isAuthOpen}
+        onClose={() => setIsAuthOpen(false)}
+        initialMode={authInitialMode}
+        onTriggerLog={addLog}
       />
 
     </div>

@@ -28,6 +28,9 @@ import {
 } from "lucide-react";
 import { WebhookConfig, ConnectionLog, QuoteRequest } from "../types";
 import { defaultWebhookConfig, allServices } from "../data";
+import { getSupabase } from "../utils/supabaseClient";
+import { trackLeadSubmission } from "../utils/rudderstack";
+import { syncChatwootContext } from "../utils/chatwoot";
 
 interface IntegrationConsoleProps {
   latestQuotes: QuoteRequest[];
@@ -393,7 +396,7 @@ AASTACLEAN Dispatch Team`);
 
   const handleRudderTrack = () => {
     setIsRudderTracking(true);
-    let parsedProps = {};
+    let parsedProps: any = {};
     try {
       parsedProps = JSON.parse(rudderEventProps);
     } catch (e: any) {
@@ -407,6 +410,16 @@ AASTACLEAN Dispatch Team`);
       setIsRudderTracking(false);
       return;
     }
+
+    // Capture and dispatch via live Rudderstack pipeline client script
+    trackLeadSubmission({
+      target_suburb: parsedProps.postcode === "6007" ? "West Perth" : parsedProps.suburb_name || parsedProps.target_suburb || "Subiaco",
+      target_postcode: parsedProps.postcode || parsedProps.target_postcode || "6008",
+      sector_intent: parsedProps.serviceName || parsedProps.sector_intent || "Corporate",
+      lead_name: parsedProps.clientName || parsedProps.client_name || "Sarah Reynolds",
+      lead_email: parsedProps.email || parsedProps.email_address || "sarah.reynolds@enterprise.com.au",
+      lead_phone: parsedProps.phone || parsedProps.phone_number || "0412345678"
+    });
 
     setTimeout(() => {
       setIsRudderTracking(false);
@@ -464,6 +477,15 @@ AASTACLEAN Dispatch Team`);
 
     setChatwootConversations(prev => [...prev, newMsg]);
     setChatwootReply("");
+
+    // Sync state properties into Chatwoot session custom attributes dynamically
+    syncChatwootContext({
+      localSubDesk: currentInbox === "whatsapp" ? "West Perth (6007) Sector Hub" : "Sydney CBD (2000) Sector Hub",
+      nearestHub: currentInbox === "whatsapp" ? "West Perth Train Station" : "Town Hall Interchange",
+      activeSLA: "30 Minutes",
+      crewsInPrecinct: "2 Active Teams Working",
+      primarySector: "Corporate"
+    });
 
     onTriggerLog({
       id: `chatwoot_dispatch_${Date.now()}`,
